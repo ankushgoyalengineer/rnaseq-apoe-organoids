@@ -5,7 +5,7 @@ Work in progress. This project independently reproduces the organoid RNA-seq ana
 ## Roadmap
 
 - [x] Reproduce the published edgeR result from the authors' count table (target: 16,581 expressed genes, 5,141 at FDR < 0.05)
-- [ ] Independent check with DESeq2 (R and PyDESeq2); Benjamini–Hochberg implemented and verified
+- [x] Independent check with DESeq2; Benjamini–Hochberg implemented and verified
 - [ ] Raw reads to counts with Salmon; comparison with the authors' and NCBI's counts
 - [ ] Reproducible Snakemake workflow, tests and fresh-clone check
 - [ ] Robustness: how much the result depends on any single sample
@@ -59,9 +59,10 @@ The count columns use the authors' sample names (ADR_5 to ADR_14), not GEO acces
 
 ![MDS plot of the six samples, coloured by genotype](images/mds_plot.png)
 
-## Week 2: an independent check with DESeq2 (in progress)
+## Week 2: an independent check with DESeq2
 
-**Notebook:** `notebooks/03_deseq2.ipynb` (R)
+**Notebooks:** `notebooks/03_deseq2.ipynb` (R) and 
+`notebooks/04_benjamini_hochberg.ipynb` (Python)
 
 Week 1 asked whether I could get the same answer as the authors. Week 2 asks whether the answer holds with a different statistical method. If a result appears with only one tool, it could be a quirk of that tool; if two independent methods agree, it's more likely to be real.
 
@@ -124,10 +125,11 @@ I compared the two methods' dispersion estimates for every gene:
 
 The published result is robust to the choice of method: edgeR and DESeq2 agree on the direction of every change, and on more than 99% of DESeq2's significant genes. Where they differ, it is in lowly expressed genes, where the evidence is thinnest and the two methods' different ways of estimating variability lead to different levels of confidence. Neither is simply right: edgeR is more sensitive for low-count genes, and DESeq2 more cautious.
 
-### Still to do
+### Benjamini–Hochberg from scratch
 
-- PyDESeq2, a Python re-implementation of DESeq2, compared with the R version
-- Benjamini–Hochberg correction implemented from scratch, and checked against edgeR's FDR values
+To check that I understand how the FDR values above are calculated, I implemented the Benjamini–Hochberg procedure in Python and tested it on a hand-worked example, including the step that keeps adjusted values in a consistent order. Applied to edgeR's 16,581 p-values, it reproduces edgeR's FDR values to within 1.4 × 10⁻¹⁵, essentially exact, and gives the same 5,127 significant genes.
+
+I had planned to also compare PyDESeq2, a Python re-implementation of DESeq2, with the R version. I left it out: it would test a software port rather than the biological result, and R's DESeq2 already answers the question this week asked.
 
 ## Data
 
@@ -140,7 +142,7 @@ Sample information is in `metadata/samples.csv`.
 
 ## Software
 
-R with edgeR 4.10.7 and readxl; Python with pandas. The environment is managed with conda.
+R with edgeR 4.10.7, DESeq2 1.50.2 and readxl; Python with pandas and numpy. The environment is managed with conda.
 
 ## Reference
 
