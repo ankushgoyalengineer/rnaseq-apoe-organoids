@@ -131,18 +131,106 @@ To check that I understand how the FDR values above are calculated, I implemente
 
 I had planned to also compare PyDESeq2, a Python re-implementation of DESeq2, with the R version. I left it out: it would test a software port rather than the biological result, and R's DESeq2 already answers the question this week asked.
 
+## Week 3 (in progress): from raw reads to counts
+
+**Scripts:** `scripts/download_reads.sh`, `scripts/qc_reads.sh`, `scripts/build_salmon_index.sh`, `scripts/quant_salmon.sh`, `scripts/test_trimming.sh`  
+**Notebook:** `notebooks/05_salmon_qc.ipynb` (Python)
+
+Weeks 1 and 2 started from the authors' count table and took it on trust. Week 3 rebuilds the counts from the raw sequencing reads, by a different route: the authors aligned reads to the genome with STAR, while I assign them to transcripts with Salmon.
+
+### Raw reads
+
+I downloaded the six runs from the Sequence Read Archive and converted them to paired FASTQ files. For every sample, both files of the pair contain the same number of reads, matching the archive's record.
+
+| Run | Sample | Genotype | Read pairs |
+|---|---|---|---|
+| SRR7586681 | ADR_11 | APOE4 | 18,874,910 |
+| SRR7586682 | ADR_12 | APOE4 | 18,393,055 |
+| SRR7586685 | ADR_5 | APOE4 | 17,617,634 |
+| SRR7586683 | ADR_13 | APOE3 | 18,599,550 |
+| SRR7586684 | ADR_14 | APOE3 | 19,824,338 |
+| SRR7586686 | ADR_6 | APOE3 | 17,284,171 |
+
+### Quality control
+
+FastQC and MultiQC on all 12 files:
+
+- **Quality is high:** mean quality is at least Q33.7 at every position of every file, so no quality trimming was needed.
+- **Expected RNA-seq patterns:** 56–64% duplicate reads, from highly expressed genes, and uneven base composition in the first ~10 bases, from random priming during library preparation.
+- **The library type can be read from the data:** the most overrepresented sequences are reverse complements of 7SL RNA, an abundant small RNA. That points to a stranded library that keeps more than mRNA. The paper's methods confirm it: TruSeq Stranded RNA with Ribo-Zero, which removes ribosomal RNA and keeps the rest of the total RNA.
+- **Adapter content splits by genotype:** all three APOE4 samples contain more adapter (6.4–8.6% of reads) than all three APOE3 samples (3.8–4.5%). Adapter appears when a fragment is shorter than the 101-base read, so the APOE4 libraries contain more short fragments.
+
+### Salmon: index and quantification
+
+I built the Salmon index from the Ensembl release 92 transcriptome (cDNA plus non-coding RNA), the same release the authors used, so that differences come from the method rather than the annotation. Of 223,367 transcripts, 14,341 have exactly the same sequence as another and were merged, leaving 209,026 in the index: every transcript is accounted for.
+
+The index has no genome "decoy". Building one needs more memory than the 15 GB available, so a few reads from unannotated regions may be assigned to similar transcripts.
+
+Salmon detected the library type independently as ISR (stranded, read 1 from the opposite strand to the RNA) in all six samples, matching the kit. I ran it with corrections for GC and sequence-start bias, both of which FastQC had flagged.
+
+### The APOE4 libraries count fewer reads, in both pipelines
+
+The fraction of read pairs counted differs by genotype, and not only in my pipeline:
+
+| Sample | Genotype | Salmon: assigned | Authors (STAR): counted |
+|---|---|---|---|
+| ADR_6 | APOE3 | 86.2% | 68.3% |
+| ADR_14 | APOE3 | 83.6% | 65.4% |
+| ADR_13 | APOE3 | 83.5% | 64.8% |
+| ADR_5 | APOE4 | 75.0% | 58.5% |
+| ADR_11 | APOE4 | 72.7% | 55.9% |
+| ADR_12 | APOE4 | 66.3% | 49.4% |
+
+- **In both pipelines, every APOE4 sample counts a lower fraction than every APOE3 sample,** and ADR_12 is lowest in both. Two independent routes agree, so the difference lies in the sequenced libraries, not in the quantification tool.
+- **Salmon assigns 26–34% more fragments than the authors' pipeline, consistently across samples.** This is expected: Salmon shares reads that match several genes, where gene counting usually discards them. Because the ratio is similar in every sample, it does not create a genotype difference of its own.
+
+### Ruling out adapters
+
+Adapter content and mapping rate rank the samples in the same order, so I tested whether adapters cause the lower mapping. I removed adapters with fastp from ADR_12, the sample with the most adapter, where any effect would be largest, and quantified it again with otherwise identical settings:
+
+| | Before trimming | After trimming | Change |
+|---|---|---|---|
+| Fragments assigned | 12,190,210 | 12,278,374 | +88,164 (+0.7%) |
+| Mapping rate | 66.3% | 67.2% | +0.9 points |
+
+Trimming recovered under 1 point of a 17–20 point gap, so **adapters are not the cause.** This agrees with the authors' pipeline showing the same gap, even though STAR trims unmatched read ends during alignment.
+
+### What this means so far
+
+Normalisation corrects for overall differences in the number of reads counted, so a lower mapping rate alone does not bias the comparison. It would matter if the missing reads came unevenly from particular kinds of genes. Because the difference lines up exactly with genotype, technical and biological causes cannot be fully separated in this design, with one cell line per genotype and three samples each.
+
+### Still to do
+
+- Find what the uncounted reads are: fragment-length distributions (degraded RNA), leftover ribosomal RNA, intronic reads
+- Sum transcripts into genes, and compare the counts gene by gene with the authors' and NCBI's
+- Rerun edgeR on the Salmon counts: how many of the published genes hold up?
+
 ## Data
 
-The data are not included in this repository. To reproduce the analysis, download into `data/`:
+The data are not included in this repository. To reproduce the analysis:
+
+**From the authors' count table (Weeks 1–2):** download into `data/`
 
 - `GSE117588_organoids-gene-counts.tsv.gz`, the authors' count table, from the [GEO page](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE117588)
 - Table S6 from the paper's supplementary materials, saved as `meyer2019_tableS6_organoid_DEGs.xlsx`
+
+**From the raw reads (Week 3):** run the scripts in order from the repository root, in the conda environment:
+
+1. `scripts/download_reads.sh`: the six runs from SRA (about 17 GB compressed)
+2. `scripts/qc_reads.sh`: FastQC and MultiQC
+3. `scripts/build_salmon_index.sh`: downloads Ensembl 92 and builds the index
+4. `scripts/quant_salmon.sh`: quantifies all six samples
+5. `scripts/test_trimming.sh`: the adapter test on SRR7586682
 
 Sample information is in `metadata/samples.csv`.
 
 ## Software
 
-R with edgeR 4.10.7, DESeq2 1.50.2 and readxl; Python with pandas and numpy. The environment is managed with conda.
+- **R:** edgeR 4.10.7, DESeq2 1.50.2, readxl
+- **Python:** pandas, numpy
+- **Command line:** SRA Toolkit 3.4.1, FastQC 0.13.0, MultiQC 1.35, Salmon 2.12.0, fastp 1.3.6, pigz
+
+Environments are managed with conda.
 
 ## Reference
 
