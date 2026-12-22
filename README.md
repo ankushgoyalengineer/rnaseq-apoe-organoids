@@ -2,13 +2,32 @@
 
 Work in progress. This project independently reproduces the organoid RNA-seq analysis from Meyer et al. (2019), *Cell Reports* 26, 1112–1127 (GEO: [GSE117588](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE117588)), first from the authors' count table and then from the raw sequencing reads, and tests how robust the published result is.
 
-## Roadmap
+## Project map
 
-- [x] Reproduce the published edgeR result from the authors' count table (target: 16,581 expressed genes, 5,141 at FDR < 0.05)
-- [x] Independent check with DESeq2; Benjamini–Hochberg implemented and verified
-- [ ] Raw reads to counts with Salmon; comparison with the authors' and NCBI's counts
-- [ ] Reproducible Snakemake workflow, tests and fresh-clone check
-- [ ] Robustness: how much the result depends on any single sample
+Each step, the question it answers, and where its files are. ✅ done · 🔄 in progress · ⬜ to do
+
+| # | Step | Question it answers | Files (inputs → outputs) | Status |
+|---|---|---|---|---|
+| **Weeks 1–2: from the authors' counts** |||||
+| 1 | Inspect counts | Is the count table complete and usable? | `data/GSE117588_organoids-gene-counts.tsv.gz`, `metadata/samples.csv` → `notebooks/01_inspect_counts.ipynb` | ✅ |
+| 2 | edgeR reproduction | Do I get the published result? | counts, `data/meyer2019_tableS6_organoid_DEGs.xlsx` → `notebooks/02_edger_reproduction.ipynb`, `results/edger_results.csv`, `results/edgeR_dispersion_results.csv`, `images/mds_plot.png`, `images/logfc_comparison.png` | ✅ |
+| 3 | DESeq2 check | Does a second method agree, and if not, why? | counts → `notebooks/03_deseq2.ipynb`, `results/deseq2_results.csv`, `results/deseq2_dispersion_results.csv`, `images/edgeR_DESeq2_comparison.png`, `images/logscale_comparison_by_group.png` | ✅ |
+| 4 | Benjamini–Hochberg | Do I understand how FDR is calculated? | `results/edger_results.csv` → `notebooks/04_benjamini_hochberg.ipynb` | ✅ |
+| **Week 3: from raw reads** |||||
+| 5 | Download reads | Are the six runs complete? | `metadata/SRR_Acc_List.txt` → `scripts/download_reads.sh` → FASTQ files (not in repo) | ✅ |
+| 6 | Read QC | Is the sequencing good, and what kind of library is it? | FASTQ → `scripts/qc_reads.sh` → `results/fastqc/`, `results/multiqc/multiqc_report.html` | ✅ |
+| 7 | Salmon index | Same annotation as the authors (Ensembl 92) | `data/ref/Homo_sapiens.GRCh38.cdna.all.fa.gz`, `data/ref/Homo_sapiens.GRCh38.ncrna.fa.gz` → `scripts/build_salmon_index.sh` → `data/ref/salmon_index_ens92/` | ✅ |
+| 8 | Quantification | How many fragments come from each transcript? | FASTQ + index → `scripts/quant_salmon.sh` → `results/salmon/SRR*/` | ✅ |
+| 9 | Mapping rates | Do both pipelines count fewer reads from APOE4? | `results/salmon/*/aux_info/meta_info.json` → `notebooks/05_salmon_qc.ipynb`, `results/salmon_qc.csv` | ✅ |
+| 10 | Adapter test | Do adapters explain the lower mapping? | SRR7586682 → `scripts/test_trimming.sh` → `results/fastp/`, `results/salmon_trimmed/` | ✅ |
+| 11 | Fragment lengths | Are APOE4 fragments shorter? | `results/salmon/*/aux_info/meta_info.json` → `notebooks/05_salmon_qc.ipynb`, `results/salmon_qc.csv` | ✅ |
+| 12 | Ribosomal RNA | Do APOE4 libraries keep more rRNA? | `results/salmon/*/quant.sf`, `data/ref/Homo_sapiens.GRCh38.92.gtf.gz` → `notebooks/05_salmon_qc.ipynb` | ⬜ |
+| 13 | Transcripts → genes | Gene-level counts from Salmon | `quant.sf` + transcript-to-gene table from the GTF → `notebooks/06_...` | ⬜ |
+| 14 | Compare counts | How closely do Salmon counts match the authors' and NCBI's? | step 13 + `data/GSE117588_organoids-gene-counts.tsv.gz`, `data/GSE117588_raw_counts_GRCh38.p13_NCBI.tsv.gz`, `data/Human.GRCh38.p13.annot.tsv.gz` → `notebooks/07_...` | ⬜ |
+| 15 | edgeR on Salmon counts | How many published genes hold up? | step 13 → `notebooks/08_...` | ⬜ |
+| **Later** |||||
+| 16 | Workflow | Can someone rerun it all from a fresh clone? | `scripts/` → Snakemake workflow, tests | ⬜ |
+| 17 | Robustness | How much does the result depend on any one sample (e.g. ADR_6)? | counts → `notebooks/09_...` | ⬜ |
 
 ## The study
 
@@ -195,15 +214,32 @@ Adapter content and mapping rate rank the samples in the same order, so I tested
 
 Trimming recovered under 1 point of a 17–20 point gap, so **adapters are not the cause.** This agrees with the authors' pipeline showing the same gap, even though STAR trims unmatched read ends during alignment.
 
+### Fragment lengths
+
+The adapter results suggested that the APOE4 libraries contain more short fragments. Salmon estimates each sample's fragment-length distribution from its read pairs, so this can be measured directly. For all six samples, the estimates come from the reads rather than a default, which the notebook checks in code.
+
+| Sample | Genotype | Mean fragment length (bp) | SD (bp) |
+|---|---|---|---|
+| ADR_6 | APOE3 | 156.7 | 52.9 |
+| ADR_14 | APOE3 | 152.1 | 50.2 |
+| ADR_13 | APOE3 | 151.8 | 50.4 |
+| ADR_5 | APOE4 | 147.0 | 47.2 |
+| ADR_11 | APOE4 | 143.6 | 43.4 |
+| ADR_12 | APOE4 | 138.5 | 40.7 |
+
+- **The APOE4 fragments are shorter:** 143.0 bp on average, against 153.5 bp for APOE3, a difference of about 10 bp (7%). The groups don't overlap: the longest APOE4 sample (147.0 bp) is shorter than the shortest APOE3 sample (151.8 bp).
+- **The difference also holds within each set of sample names** (ADR_5–6 and ADR_11–14), which may have been processed separately, so it is unlikely to be a simple batch effect.
+- **Fragment length ranks the six samples in exactly the same order as mapping rate,** from ADR_6 (longest fragments, highest mapping) to ADR_12 (shortest, lowest).
+
+The shift is modest next to the spread within each sample (SD 41–53 bp), so shorter fragments alone are unlikely to explain the whole mapping gap. Together with the adapter and mapping results, they point to a consistent difference between the APOE4 and APOE3 libraries, possibly in RNA integrity. As with mapping rate, genotype and sample handling cannot be separated in this design.
+
 ### What this means so far
 
 Normalisation corrects for overall differences in the number of reads counted, so a lower mapping rate alone does not bias the comparison. It would matter if the missing reads came unevenly from particular kinds of genes. Because the difference lines up exactly with genotype, technical and biological causes cannot be fully separated in this design, with one cell line per genotype and three samples each.
 
 ### Still to do
 
-- Find what the uncounted reads are: fragment-length distributions (degraded RNA), leftover ribosomal RNA, intronic reads
-- Sum transcripts into genes, and compare the counts gene by gene with the authors' and NCBI's
-- Rerun edgeR on the Salmon counts: how many of the published genes hold up?
+Steps 12–15 in the [project map](#project-map): the ribosomal RNA check, then gene-level counts from Salmon, a gene-by-gene comparison with the authors' and NCBI's counts, and edgeR rerun on the Salmon counts.
 
 ## Data
 
