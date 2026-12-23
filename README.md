@@ -21,7 +21,7 @@ Each step, the question it answers, and where its files are. ✅ done · 🔄 in
 | 9 | Mapping rates | Do both pipelines count fewer reads from APOE4? | `results/salmon/*/aux_info/meta_info.json` → `notebooks/05_salmon_qc.ipynb`, `results/salmon_qc.csv` | ✅ |
 | 10 | Adapter test | Do adapters explain the lower mapping? | SRR7586682 → `scripts/test_trimming.sh` → `results/fastp/`, `results/salmon_trimmed/` | ✅ |
 | 11 | Fragment lengths | Are APOE4 fragments shorter? | `results/salmon/*/aux_info/meta_info.json` → `notebooks/05_salmon_qc.ipynb`, `results/salmon_qc.csv` | ✅ |
-| 12 | Ribosomal RNA | Do APOE4 libraries keep more rRNA? | `results/salmon/*/quant.sf`, `data/ref/Homo_sapiens.GRCh38.92.gtf.gz` → `notebooks/05_salmon_qc.ipynb` | ⬜ |
+| 12 | Ribosomal RNA | Do APOE4 libraries keep more rRNA? | `results/salmon/*/quant.sf`, `data/ref/Homo_sapiens.GRCh38.92.gtf.gz`, `data/ref/rdna_U13369.fa` → `scripts/make_rrna_lists.sh`, `scripts/build_rdna_index.sh`, `scripts/quant_rdna.sh` → `results/salmon_rdna/`, `notebooks/05_salmon_qc.ipynb`, `results/salmon_qc.csv` | ✅ |
 | 13 | Transcripts → genes | Gene-level counts from Salmon | `quant.sf` + transcript-to-gene table from the GTF → `notebooks/06_...` | ⬜ |
 | 14 | Compare counts | How closely do Salmon counts match the authors' and NCBI's? | step 13 + `data/GSE117588_organoids-gene-counts.tsv.gz`, `data/GSE117588_raw_counts_GRCh38.p13_NCBI.tsv.gz`, `data/Human.GRCh38.p13.annot.tsv.gz` → `notebooks/07_...` | ⬜ |
 | 15 | edgeR on Salmon counts | How many published genes hold up? | step 13 → `notebooks/08_...` | ⬜ |
@@ -233,13 +233,43 @@ The adapter results suggested that the APOE4 libraries contain more short fragme
 
 The shift is modest next to the spread within each sample (SD 41–53 bp), so shorter fragments alone are unlikely to explain the whole mapping gap. Together with the adapter and mapping results, they point to a consistent difference between the APOE4 and APOE3 libraries, possibly in RNA integrity. As with mapping rate, genotype and sample handling cannot be separated in this design.
 
-### What this means so far
+### Ribosomal RNA
 
-Normalisation corrects for overall differences in the number of reads counted, so a lower mapping rate alone does not bias the comparison. It would matter if the missing reads came unevenly from particular kinds of genes. Because the difference lines up exactly with genotype, technical and biological causes cannot be fully separated in this design, with one cell line per genotype and three samples each.
+The libraries were made with Ribo-Zero, which removes most ribosomal RNA (rRNA) but never all of it. Leftover rRNA uses up reads, so I checked whether more of it remained in the APOE4 libraries. This needed two parts, because the Ensembl annotation covers only some of the rRNA genes.
+
+**rRNA in the Salmon index.** The Ensembl 92 annotation lists 549 nuclear rRNA transcripts (mostly the small 5S and 5.8S rRNAs) and the two mitochondrial rRNAs, all of which Salmon has already quantified. I summed their reads in each sample, matching transcript IDs after removing version suffixes, and checked that the IDs were found (509 nuclear rRNA transcripts in every sample; the rest were merged with identical copies when the index was built).
+
+- **Mitochondrial rRNA does not differ:** 8.5% of fragments in APOE3 and 8.4% in APOE4 on average, with overlapping ranges (7.7–10.0% and 7.1–9.6%).
+- **Nuclear 5S and 5.8S rRNA is negligible:** under 0.03% of fragments in every sample.
+
+Dividing by all fragments, not only those Salmon assigned, matters here: because APOE4 libraries have fewer assigned fragments, dividing by assigned fragments makes their mitochondrial rRNA look higher (11.8% against 10.1%) when it is not.
+
+**rRNA missing from the index.** The large 18S and 28S rRNAs, which make up most rRNA, are not in the GRCh38 annotation, because their repeated genes are not fully assembled in the reference genome. Reads from them cannot be counted by the main Salmon run. To measure them, I quantified all reads against a separate index of the complete human rDNA repeating unit (GenBank U13369, 43 kb, containing 18S, 5.8S and 28S). In every sample the reads matched in the same orientation as the rest of the library (ISR), as expected for genuine rRNA transcripts.
+
+| Sample | Genotype | 18S/28S rRNA (% of fragments) | Main mapping rate |
+|---|---|---|---|
+| ADR_6 | APOE3 | 2.7% | 86.2% |
+| ADR_14 | APOE3 | 5.6% | 83.6% |
+| ADR_13 | APOE3 | 6.7% | 83.5% |
+| ADR_5 | APOE4 | 5.3% | 75.0% |
+| ADR_11 | APOE4 | 8.9% | 72.7% |
+| ADR_12 | APOE4 | 11.0% | 66.3% |
+
+- **APOE4 libraries keep more 18S/28S rRNA on average:** 8.4% against 5.0%, and ADR_12, the sample with the lowest mapping rate, has the most.
+- **The groups overlap,** unlike for fragment length and mapping rate: ADR_5 (APOE4) falls within the APOE3 range, although its mapping rate is low.
+- **rRNA can explain only part of the gap.** The mean mapping rates differ by 13 points (84.4% against 71.3%), and the rRNA difference is 3.4 points, so even if every one of these reads had gone uncounted in the main run, leftover rRNA would account for about a quarter of the gap at most, and none of it for ADR_5.
+
+Two limits apply. The rDNA reference includes the 30 kb intergenic spacer, which is not made into rRNA and contains repetitive sequence, so a few non-rRNA reads may match it; this affects every sample alike. And I did not check whether these reads were unassigned in the main run or assigned to other transcripts.
+
+### What this means
+
+The APOE4 libraries differ from the APOE3 libraries in several technical ways at once: fewer reads counted, in both pipelines; more adapter and shorter fragments; and somewhat more leftover 18S/28S rRNA. Adapters do not cause the lower mapping, and rRNA explains only part of it. The rest most likely comes from reads outside the annotated transcripts, such as intronic reads from unspliced RNA, which a transcriptome index cannot see; I did not test this further.
+
+Normalisation corrects for overall differences in the number of reads counted, so a lower mapping rate alone does not bias the comparison. It would matter if the missing reads came unevenly from particular kinds of genes. Because the differences line up with genotype, technical and biological causes cannot be fully separated in this design, with one cell line per genotype and three samples each. The next steps test whether the gene-level results hold up regardless.
 
 ### Still to do
 
-Steps 12–15 in the [project map](#project-map): the ribosomal RNA check, then gene-level counts from Salmon, a gene-by-gene comparison with the authors' and NCBI's counts, and edgeR rerun on the Salmon counts.
+Steps 13–15 in the [project map](#project-map): gene-level counts from Salmon, a gene-by-gene comparison with the authors' and NCBI's counts, and edgeR rerun on the Salmon counts.
 
 ## Data
 
@@ -257,6 +287,9 @@ The data are not included in this repository. To reproduce the analysis:
 3. `scripts/build_salmon_index.sh`: downloads Ensembl 92 and builds the index
 4. `scripts/quant_salmon.sh`: quantifies all six samples
 5. `scripts/test_trimming.sh`: the adapter test on SRR7586682
+6. `scripts/make_rrna_lists.sh`: lists of rRNA transcript IDs from the Ensembl 92 annotation
+7. `scripts/build_rdna_index.sh`: downloads the human rDNA repeat (GenBank U13369) and builds a Salmon index of it
+8. `scripts/quant_rdna.sh`: quantifies all six samples against the rDNA index
 
 Sample information is in `metadata/samples.csv`.
 
