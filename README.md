@@ -22,8 +22,8 @@ Each step, the question it answers, and where its files are. ✅ done · 🔄 in
 | 10 | Adapter test | Do adapters explain the lower mapping? | SRR7586682 → `scripts/test_trimming.sh` → `results/fastp/`, `results/salmon_trimmed/` | ✅ |
 | 11 | Fragment lengths | Are APOE4 fragments shorter? | `results/salmon/*/aux_info/meta_info.json` → `notebooks/05_salmon_qc.ipynb`, `results/salmon_qc.csv` | ✅ |
 | 12 | Ribosomal RNA | Do APOE4 libraries keep more rRNA? | `results/salmon/*/quant.sf`, `data/ref/Homo_sapiens.GRCh38.92.gtf.gz`, `data/ref/rdna_U13369.fa` → `scripts/make_rrna_lists.sh`, `scripts/build_rdna_index.sh`, `scripts/quant_rdna.sh` → `results/salmon_rdna/`, `notebooks/05_salmon_qc.ipynb`, `results/salmon_qc.csv` | ✅ |
-| 13 | Transcripts → genes | Gene-level counts from Salmon | `quant.sf` + transcript-to-gene table from the GTF → `notebooks/06_...` | ⬜ |
-| 14 | Compare counts | How closely do Salmon counts match the authors' and NCBI's? | step 13 + `data/GSE117588_organoids-gene-counts.tsv.gz`, `data/GSE117588_raw_counts_GRCh38.p13_NCBI.tsv.gz`, `data/Human.GRCh38.p13.annot.tsv.gz` → `notebooks/07_...` | ⬜ |
+| 13 | Transcripts → genes | Gene-level counts from Salmon | `quant.sf` + `data/ref/tx2gene_ens92.tsv` (from the index FASTA headers) → `scripts/make_tx2gene.sh`, `notebooks/06_tximport_gene_counts.ipynb` | ✅ |
+| 14 | Compare counts | How closely do Salmon counts match the authors' and NCBI's? | step 13 + `data/GSE117588_organoids-gene-counts.tsv.gz`, `data/GSE117588_raw_counts_GRCh38.p13_NCBI.tsv.gz`, `data/Human.GRCh38.p13.annot.tsv.gz` → `notebooks/07_...` | 🔄 |
 | 15 | edgeR on Salmon counts | How many published genes hold up? | step 13 → `notebooks/08_...` | ⬜ |
 | **Later** |||||
 | 16 | Workflow | Can someone rerun it all from a fresh clone? | `scripts/` → Snakemake workflow, tests | ⬜ |
@@ -152,8 +152,8 @@ I had planned to also compare PyDESeq2, a Python re-implementation of DESeq2, wi
 
 ## Week 3 (in progress): from raw reads to counts
 
-**Scripts:** `scripts/download_reads.sh`, `scripts/qc_reads.sh`, `scripts/build_salmon_index.sh`, `scripts/quant_salmon.sh`, `scripts/test_trimming.sh`  
-**Notebook:** `notebooks/05_salmon_qc.ipynb` (Python)
+**Scripts:** `scripts/download_reads.sh`, `scripts/qc_reads.sh`, `scripts/build_salmon_index.sh`, `scripts/quant_salmon.sh`, `scripts/test_trimming.sh`, `scripts/make_rrna_lists.sh`, `scripts/build_rdna_index.sh`, `scripts/quant_rdna.sh`, `scripts/make_tx2gene.sh`  
+**Notebook:** `notebooks/05_salmon_qc.ipynb` (Python), `notebooks/06_tximport_gene_counts.ipynb` (R)
 
 Weeks 1 and 2 started from the authors' count table and took it on trust. Week 3 rebuilds the counts from the raw sequencing reads, by a different route: the authors aligned reads to the genome with STAR, while I assign them to transcripts with Salmon.
 
@@ -267,9 +267,26 @@ The APOE4 libraries differ from the APOE3 libraries in several technical ways at
 
 Normalisation corrects for overall differences in the number of reads counted, so a lower mapping rate alone does not bias the comparison. It would matter if the missing reads came unevenly from particular kinds of genes. Because the differences line up with genotype, technical and biological causes cannot be fully separated in this design, with one cell line per genotype and three samples each. The next steps test whether the gene-level results hold up regardless.
 
+### Gene-level counts
+
+Salmon counts fragments per transcript, but the analysis compares genes. I summed transcripts to genes with tximport, keeping the original counts (`countsFromAbundance = "no"`) and the transcript lengths for use later in edgeR.
+
+The transcript-to-gene table comes from the headers of the index FASTA files, not from the GTF annotation: the GTF leaves out 20,720 transcripts on alternative loci that are in the index, and every quantified transcript needs a gene. All 209,026 quantified transcripts were found in the table. The result is 59,693 genes × 6 samples, and each sample's gene counts add up to the fragments Salmon assigned.
+
+**Comparison with the authors' genes**
+
+| | Genes |
+|---|---|
+| In both | 56,482 |
+| Only in the authors' table | 1,913 |
+| Only in mine | 3,211 |
+
+- **Only in the authors' table:** 1,067 of these genes have no transcripts in the index FASTA, so Salmon could never count them. The other ~846 are in the lookup table but have no counts, probably because their transcripts were merged with identical copies when the index was built (not yet tested).
+- **Only in mine:** these genes hold 1.2–1.6% of fragments per sample, with no clear split by genotype (APOE4 1.34–1.56%, APOE3 1.21–1.45%), so they should not bias the comparison. They are probably mostly genes on alternative loci (not yet tested).
+
 ### Still to do
 
-Steps 13–15 in the [project map](#project-map): gene-level counts from Salmon, a gene-by-gene comparison with the authors' and NCBI's counts, and edgeR rerun on the Salmon counts.
+Steps 14–15: a gene-by-gene comparison of counts with the authors' and NCBI's, and edgeR rerun on the Salmon counts.
 
 ## Data
 
@@ -290,12 +307,13 @@ The data are not included in this repository. To reproduce the analysis:
 6. `scripts/make_rrna_lists.sh`: lists of rRNA transcript IDs from the Ensembl 92 annotation
 7. `scripts/build_rdna_index.sh`: downloads the human rDNA repeat (GenBank U13369) and builds a Salmon index of it
 8. `scripts/quant_rdna.sh`: quantifies all six samples against the rDNA index
+9. `scripts/make_tx2gene.sh`: transcript-to-gene table from the index FASTA headers
 
 Sample information is in `metadata/samples.csv`.
 
 ## Software
 
-- **R:** edgeR 4.10.7, DESeq2 1.50.2, readxl
+- **R:** edgeR 4.10.7, DESeq2 1.50.2, tximport 1.38.2, readxl
 - **Python:** pandas, numpy
 - **Command line:** SRA Toolkit 3.4.1, FastQC 0.13.0, MultiQC 1.35, Salmon 2.12.0, fastp 1.3.6, pigz
 
