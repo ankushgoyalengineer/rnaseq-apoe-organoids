@@ -22,7 +22,7 @@ Each step, the question it answers, and where its files are. ✅ done · 🔄 in
 | 10 | Adapter test | Do adapters explain the lower mapping? | SRR7586682 → `scripts/test_trimming.sh` → `results/fastp/`, `results/salmon_trimmed/` | ✅ |
 | 11 | Fragment lengths | Are APOE4 fragments shorter? | `results/salmon/*/aux_info/meta_info.json` → `notebooks/05_salmon_qc.ipynb`, `results/salmon_qc.csv` | ✅ |
 | 12 | Ribosomal RNA | Do APOE4 libraries keep more rRNA? | `results/salmon/*/quant.sf`, `data/ref/Homo_sapiens.GRCh38.92.gtf.gz`, `data/ref/rdna_U13369.fa` → `scripts/make_rrna_lists.sh`, `scripts/build_rdna_index.sh`, `scripts/quant_rdna.sh` → `results/salmon_rdna/`, `notebooks/05_salmon_qc.ipynb`, `results/salmon_qc.csv` | ✅ |
-| 13 | Transcripts → genes | Gene-level counts from Salmon | `quant.sf` + `data/ref/tx2gene_ens92.tsv` (from the index FASTA headers) → `scripts/make_tx2gene.sh`, `notebooks/06_tximport_gene_counts.ipynb` | ✅ |
+| 13 | Transcripts → genes | Gene-level counts from Salmon | `quant.sf` + `data/ref/tx2gene_ens92.tsv` (from the index FASTA headers) → `scripts/make_tx2gene.sh`, `notebooks/06_tximport_gene_counts.ipynb`, `results/genes_receiving_duplicate_reads.csv` | ✅ |
 | 14 | Compare counts | How closely do Salmon counts match the authors' and NCBI's? | step 13 + `data/GSE117588_organoids-gene-counts.tsv.gz`, `data/GSE117588_raw_counts_GRCh38.p13_NCBI.tsv.gz`, `data/Human.GRCh38.p13.annot.tsv.gz` → `notebooks/07_...` | 🔄 |
 | 15 | edgeR on Salmon counts | How many published genes hold up? | step 13 → `notebooks/08_...` | ⬜ |
 | **Later** |||||
@@ -281,7 +281,8 @@ The transcript-to-gene table comes from the headers of the index FASTA files, no
 | Only in the authors' table | 1,913 |
 | Only in mine | 3,211 |
 
-- **Only in the authors' table:** 1,067 of these genes have no transcripts in the index FASTA, so Salmon could never count them. The other ~846 are in the lookup table but have no counts, probably because their transcripts were merged with identical copies when the index was built (not yet tested).
+- **Only in the authors' table:** 1,067 of these genes have no transcripts in the index FASTA, so Salmon could never count them. The other 846 lost every one of their transcripts (1,332 in total) when the index was built, because each had exactly the same sequence as a transcript of another gene; I confirmed this against Salmon's list of merged duplicates.
+- **Where those reads go:** to the genes that own the retained copies, 710 genes in all. 479 of them are only in my table (probably the same genes on alternative loci; not yet tested), and 231 are also in the authors' table. Those 231 may show higher counts than in the authors' table, because they also receive reads that the authors' pipeline gave to other genes. They are listed in `results/genes_receiving_duplicate_reads.csv` for the gene-by-gene comparison.
 - **Only in mine:** these genes hold 1.2–1.6% of fragments per sample, with no clear split by genotype (APOE4 1.34–1.56%, APOE3 1.21–1.45%), so they should not bias the comparison. They are probably mostly genes on alternative loci (not yet tested).
 
 ### Still to do
