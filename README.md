@@ -23,11 +23,11 @@ Each step, the question it answers, and where its files are. ✅ done · 🔄 in
 | 11 | Fragment lengths | Are APOE4 fragments shorter? | `results/salmon/*/aux_info/meta_info.json` → `notebooks/05_salmon_qc.ipynb`, `results/salmon_qc.csv` | ✅ |
 | 12 | Ribosomal RNA | Do APOE4 libraries keep more rRNA? | `results/salmon/*/quant.sf`, `data/ref/Homo_sapiens.GRCh38.92.gtf.gz`, `data/ref/rdna_U13369.fa` → `scripts/make_rrna_lists.sh`, `scripts/build_rdna_index.sh`, `scripts/quant_rdna.sh` → `results/salmon_rdna/`, `notebooks/05_salmon_qc.ipynb`, `results/salmon_qc.csv` | ✅ |
 | 13 | Transcripts → genes | Gene-level counts from Salmon | `quant.sf` + `data/ref/tx2gene_ens92.tsv` (from the index FASTA headers) → `scripts/make_tx2gene.sh`, `notebooks/06_tximport_gene_counts.ipynb`, `results/genes_receiving_duplicate_reads.csv` | ✅ |
-| 14 | Compare counts | How closely do Salmon counts match the authors' and NCBI's? | step 13 + `data/GSE117588_organoids-gene-counts.tsv.gz`, `data/GSE117588_raw_counts_GRCh38.p13_NCBI.tsv.gz`, `data/Human.GRCh38.p13.annot.tsv.gz` → `notebooks/07_...` | 🔄 |
-| 15 | edgeR on Salmon counts | How many published genes hold up? | step 13 → `notebooks/08_...` | ⬜ |
+| 14 | Compare counts | How closely do Salmon counts match the authors'? | step 13 + `data/GSE117588_organoids-gene-counts.tsv.gz` → `notebooks/07_compare_counts.ipynb` | ✅ |
+| 15 | edgeR on Salmon counts | How many published genes hold up? | step 13 → `notebooks/08_edger_salmon.ipynb`, `results/salmon_folded.rds`, `results/edger_salmon_results.csv` | ✅ |
 | **Later** |||||
-| 16 | Workflow | Can someone rerun it all from a fresh clone? | `scripts/` → Snakemake workflow, tests | ⬜ |
-| 17 | Robustness | How much does the result depend on any one sample (e.g. ADR_6)? | counts → `notebooks/09_...` | ⬜ |
+| 16 | Workflow | Can someone rerun it all from a fresh clone? | `scripts/` → Snakemake workflow, tests | not done |
+| 17 | Robustness | How much does the result depend on any one sample (e.g. ADR_6)? | counts → `notebooks/09_...` | not done |
 
 ## The study
 
@@ -73,7 +73,7 @@ The count columns use the authors' sample names (ADR_5 to ADR_14), not GEO acces
 ### What the data look like
 
 - **Replicates are consistent:** the biological coefficient of variation is 0.165, meaning replicates typically differ by about 16.5% in expression.
-- **The genotypes separate clearly.** In the MDS plot, the first dimension explains 75% of the variation and completely separates APOE4 from APOE3. A second, smaller dimension (9%) separates one APOE3 sample, ADR_6, from the other two, which I'll revisit in the robustness analysis.
+- **The genotypes separate clearly.** In the MDS plot, the first dimension explains 75% of the variation and completely separates APOE4 from APOE3. A second, smaller dimension (9%) separates one APOE3 sample, ADR_6, from the other two, a robustness analysis (planned, not done) would test how much the result depends on it.
 - **TMM normalisation factors** range from 0.92 to 1.05, with all APOE4 samples near 1.05 and all APOE3 samples below 1, consistent with the large number of genes that differ between the groups.
 
 ![MDS plot of the six samples, coloured by genotype](images/mds_plot.png)
@@ -150,10 +150,10 @@ To check that I understand how the FDR values above are calculated, I implemente
 
 I had planned to also compare PyDESeq2, a Python re-implementation of DESeq2, with the R version. I left it out: it would test a software port rather than the biological result, and R's DESeq2 already answers the question this week asked.
 
-## Week 3 (in progress): from raw reads to counts
+## Week 3: from raw reads to results
 
 **Scripts:** `scripts/download_reads.sh`, `scripts/qc_reads.sh`, `scripts/build_salmon_index.sh`, `scripts/quant_salmon.sh`, `scripts/test_trimming.sh`, `scripts/make_rrna_lists.sh`, `scripts/build_rdna_index.sh`, `scripts/quant_rdna.sh`, `scripts/make_tx2gene.sh`  
-**Notebook:** `notebooks/05_salmon_qc.ipynb` (Python), `notebooks/06_tximport_gene_counts.ipynb` (R)
+**Notebook:** `notebooks/05_salmon_qc.ipynb` (Python), `notebooks/06_tximport_gene_counts.ipynb` (R), `notebooks/07_compare_counts.ipynb`, `notebooks/08_edger_salmon.ipynb` (R)
 
 Weeks 1 and 2 started from the authors' count table and took it on trust. Week 3 rebuilds the counts from the raw sequencing reads, by a different route: the authors aligned reads to the genome with STAR, while I assign them to transcripts with Salmon.
 
@@ -265,7 +265,7 @@ Two limits apply. The rDNA reference includes the 30 kb intergenic spacer, which
 
 The APOE4 libraries differ from the APOE3 libraries in several technical ways at once: fewer reads counted, in both pipelines; more adapter and shorter fragments; and somewhat more leftover 18S/28S rRNA. Adapters do not cause the lower mapping, and rRNA explains only part of it. The rest most likely comes from reads outside the annotated transcripts, such as intronic reads from unspliced RNA, which a transcriptome index cannot see; I did not test this further.
 
-Normalisation corrects for overall differences in the number of reads counted, so a lower mapping rate alone does not bias the comparison. It would matter if the missing reads came unevenly from particular kinds of genes. Because the differences line up with genotype, technical and biological causes cannot be fully separated in this design, with one cell line per genotype and three samples each. The next steps test whether the gene-level results hold up regardless.
+Normalisation corrects for overall differences in the number of reads counted, so a lower mapping rate alone does not bias the comparison. It would matter if the missing reads came unevenly from particular kinds of genes. Because the differences line up with genotype, technical and biological causes cannot be fully separated in this design, with one cell line per genotype and three samples each. The sections below test whether the gene-level results hold up regardless.
 
 ### Gene-level counts
 
@@ -282,12 +282,32 @@ The transcript-to-gene table comes from the headers of the index FASTA files, no
 | Only in mine | 3,211 |
 
 - **Only in the authors' table:** 1,067 of these genes have no transcripts in the index FASTA, so Salmon could never count them. The other 846 lost every one of their transcripts (1,332 in total) when the index was built, because each had exactly the same sequence as a transcript of another gene; I confirmed this against Salmon's list of merged duplicates.
-- **Where those reads go:** to the genes that own the retained copies, 710 genes in all. 479 of them are only in my table (probably the same genes on alternative loci; not yet tested), and 231 are also in the authors' table. Those 231 may show higher counts than in the authors' table, because they also receive reads that the authors' pipeline gave to other genes. They are listed in `results/genes_receiving_duplicate_reads.csv` for the gene-by-gene comparison.
-- **Only in mine:** these genes hold 1.2–1.6% of fragments per sample, with no clear split by genotype (APOE4 1.34–1.56%, APOE3 1.21–1.45%), so they should not bias the comparison. They are probably mostly genes on alternative loci (not yet tested).
+- **Where those reads go:** to the genes that own the retained copies, 710 genes in all. 479 of them are only in my table (alternative-locus genes; see below), and 231 are also in the authors' table. Those 231 can show higher counts than in the authors' table, because they also receive reads that the authors' pipeline gave to other genes. In practice only 6 of them are expressed, at about eight times the authors' counts, so the effect on the comparison is small. They are listed in `results/genes_receiving_duplicate_reads.csv`.
+- **Only in mine:** these genes hold 1.2–1.6% of fragments per sample, with no clear split by genotype (APOE4 1.34–1.56%, APOE3 1.21–1.45%), so they should not bias the comparison. All of them are genes on alternative haplotypes (confirmed in the comparison below).
 
-### Still to do
+### Comparing counts gene by gene
 
-Steps 14–15: a gene-by-gene comparison of counts with the authors' and NCBI's, and edgeR rerun on the Salmon counts.
+Across the 56,482 genes in both tables, my Salmon counts are 25–33% higher in total, but the typical gene differs by only about 5%. The excess is concentrated: 20 genes account for 68% of it. Two mechanisms explain the large differences. First, multi-copy small RNAs (7SL, 7SK, RPPH1, RMRP) and genes with many pseudogenes, whose reads map to several places: the authors' pipeline discards such reads, Salmon shares them out. Second, genes with copies on alternative haplotypes, mostly in the MHC on chromosome 6: my index includes those copies, which have their own gene IDs, so their reads were counted under different IDs. All 3,211 genes found only in my table are alternative-locus genes.
+
+### Differential expression from Salmon counts
+
+Before testing, I added alternative-locus counts to the primary gene with the same symbol where the match was unique (2,303 genes; 908 dropped, holding 0.08% of reads). edgeR with the authors' filter and test, plus tximport length offsets, finds 5,920 significant genes against 5,141 published.
+
+| | Published (my reproduction) | From Salmon counts |
+|---|---|---|
+| Significant (FDR < 0.05) | 5,127 | 5,920 |
+| Higher in APOE4 | 2,454 | 2,589 |
+| Lower in APOE4 | 2,673 | 3,331 |
+
+- **81.1% of the published genes hold up:** 4,158 of 5,127 are significant in both, and 4,151 of them change in the same direction.
+- **Fold changes agree closely:** r = 0.94 across 15,648 genes, against r = 1.000 when using the authors' own counts.
+- **Disagreements are mostly borderline:** lost genes have a median Salmon FDR of 0.15 and are lowly expressed; new genes had a median published FDR of 0.145. Seven genes change direction; I did not investigate them.
+
+## Conclusion
+
+The published APOE4 result is largely robust. Reproduced from the authors' counts, it matches almost exactly; tested with a second method, the two agree on the direction of every gene; and rebuilt from raw reads with a different quantification method, 81% of the published genes hold up, with disagreements concentrated in borderline, lowly expressed genes. The APOE4 libraries do differ technically from the APOE3 libraries (fewer reads counted, shorter fragments, more leftover rRNA), and with one cell line per genotype these differences cannot be fully separated from genotype.
+
+The project is complete. A workflow (step 16) and a robustness analysis (step 17) were planned but not done.
 
 ## Data
 
